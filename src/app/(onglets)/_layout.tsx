@@ -1,26 +1,52 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Tabs } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { AppState } from 'react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MakomMark } from '@/components/MakomLogo';
-import { C } from '@/lib/theme';
+import { C, EXTRANET } from '@/lib/theme';
 
 // Barre d'onglets du bas : Recherche · VEFA · MAKOMSPACE · Menu.
+// v1.3 : programme neuf en stand-by (réglé dans l'extranet) -> pas d'onglet VEFA :
+// Recherche · MAKOMSPACE · Gestion locative · Menu.
 const ONGLETS: Record<string, { label: string; icone: keyof typeof Ionicons.glyphMap; actif: keyof typeof Ionicons.glyphMap }> = {
   index: { label: 'Recherche', icone: 'search-outline', actif: 'search' },
   vefa: { label: 'VEFA', icone: 'business-outline', actif: 'business' },
   makomspace: { label: 'MAKOMSPACE', icone: 'easel-outline', actif: 'easel' },
+  gestion: { label: 'Gestion', icone: 'key-outline', actif: 'key' },
   menu: { label: 'Menu', icone: 'menu-outline', actif: 'menu' },
 };
 
-function Barre({ state, navigation }: any) {
+const AVEC_VEFA = ['index', 'vefa', 'makomspace', 'menu'];
+const SANS_VEFA = ['index', 'makomspace', 'gestion', 'menu'];
+
+// Mode du programme neuf (standby | code | en_ligne), relu au retour dans l'application
+function useVefaVisible() {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const lire = () =>
+      fetch(`${EXTRANET}/api/vefa/statuts`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => setVisible(!!d && (d.mode ? d.mode !== 'standby' : !!d.publie)))
+        .catch(() => setVisible(false));
+    lire();
+    const sub = AppState.addEventListener('change', (e) => e === 'active' && lire());
+    return () => sub.remove();
+  }, []);
+  return visible;
+}
+
+function Barre({ state, navigation, vefaVisible }: any) {
   const ins = useSafeAreaInsets();
+  const ordre = vefaVisible ? AVEC_VEFA : SANS_VEFA;
+  const routes = ordre.map((n) => state.routes.find((r: any) => r.name === n)).filter(Boolean);
   return (
     <View style={[st.barre, { paddingBottom: Math.max(ins.bottom, 8) }]}>
-      {state.routes.map((r: any, i: number) => {
+      {routes.map((r: any) => {
         const o = ONGLETS[r.name];
         if (!o) return null;
-        const actif = state.index === i;
+        const actif = state.routes[state.index]?.key === r.key;
         return (
           <Pressable
             key={r.key}
@@ -48,11 +74,13 @@ function Barre({ state, navigation }: any) {
 }
 
 export default function OngletsLayout() {
+  const vefaVisible = useVefaVisible();
   return (
-    <Tabs screenOptions={{ headerShown: false, animation: 'shift' }} tabBar={(p) => <Barre {...p} />}>
+    <Tabs screenOptions={{ headerShown: false, animation: 'shift' }} tabBar={(p) => <Barre {...p} vefaVisible={vefaVisible} />}>
       <Tabs.Screen name="index" />
       <Tabs.Screen name="vefa" />
       <Tabs.Screen name="makomspace" />
+      <Tabs.Screen name="gestion" />
       <Tabs.Screen name="menu" />
     </Tabs>
   );

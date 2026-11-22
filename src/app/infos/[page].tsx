@@ -102,15 +102,22 @@ const PAGES: Record<string, Page> = {
 
 export default function PageInfos() {
   const { page } = useLocalSearchParams<{ page: string }>();
-  const p = PAGES[String(page)] || PAGES.agence;
+  return <ContenuInfos page={String(page)} />;
+}
+
+// v1.3 : contenu réutilisé par l'onglet « Gestion locative » (sans bouton Retour)
+export function ContenuInfos({ page, onglet = false }: { page: string; onglet?: boolean }) {
+  const p = PAGES[page] || PAGES.agence;
   const ecrire = (sujet: string) => Linking.openURL(`mailto:${AGENCE.email}?subject=${encodeURIComponent(sujet)}`);
 
   return (
     <Ecran basExtra={30}>
-      <Pressable onPress={() => router.back()} style={st.retour}>
-        <Ionicons name="chevron-back" size={22} color={C.navy} />
-        <Text style={{ color: C.navy, fontWeight: '700' }}>Retour</Text>
-      </Pressable>
+      {!onglet && (
+        <Pressable onPress={() => router.back()} style={st.retour}>
+          <Ionicons name="chevron-back" size={22} color={C.navy} />
+          <Text style={{ color: C.navy, fontWeight: '700' }}>Retour</Text>
+        </Pressable>
+      )}
       <Text style={st.kicker}>{p.kicker}</Text>
       <Text style={st.titre}>{p.titre}</Text>
       <View style={ui.trait} />
