@@ -36,7 +36,32 @@ type Donnees = {
   pieces: Piece[];
   observations: string;
 };
-type Personne = { id: string | number; nom: string; email: string; telephone?: string; adresse?: string };
+type Personne = { id: string | number; nom: string; email: string; telephone?: string; adresse?: string; mandat?: string; statut?: string };
+// v255 : biens de l'agence proposés à la saisie de l'adresse
+type Bien = { cle: string; adresse: string; reference: string; mandat: 'gestion' | 'location' | 'transaction'; proprietaire: string; typeLogement: string; surface: number | null; meuble: string; etage: string; colocation: boolean; tenantAccountId: string | null; locataire: string };
+const MANDATS: Record<string, [string, string, string]> = {
+  gestion: ['Gestion', '#1c4f8a', '#e8f0fb'],
+  location: ['Location', '#2e7d46', '#eef7f1'],
+  transaction: ['Transaction', '#a85d00', '#fff4e5'],
+};
+// recherche tolérante : sans accents, sans lettres doublées (« boti » trouve « BOTTINO »)
+const norm = (x: string) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/(.)\1+/g, '$1');
+const correspond = (texte: string, q: string) => {
+  const t = norm(texte);
+  return norm(q)
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((m) => t.includes(m));
+};
+function Pastille({ mandat }: { mandat?: string }) {
+  const m = mandat ? MANDATS[mandat] : null;
+  if (!m) return null;
+  return (
+    <View style={{ backgroundColor: m[2], borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 }}>
+      <Text style={{ color: m[1], fontSize: 11, fontWeight: '700' }}>{m[0]}</Text>
+    </View>
+  );
+}
 
 const ETATS_DEFAUT = ['Neuf', 'Bon état', 'État d’usage', 'Mauvais état', 'Hors service', 'Non applicable'];
 const BASE = ['Murs', 'Plafond', 'Sol', 'Porte(s)', 'Fenêtre / volet', 'Prises et interrupteurs', 'Éclairage', 'Chauffage / radiateur'];
@@ -68,11 +93,13 @@ async function chercherAdresses(q: string): Promise<string[]> {
   return [];
 }
 
-function AdresseAuto({ valeur, onChange }: { valeur: string; onChange: (t: string) => void }) {
+function AdresseAuto({ valeur, onChange, biens, onBien }: { valeur: string; onChange: (t: string) => void; biens?: Bien[]; onBien?: (b: Bien) => void }) {
   const [sugg, setSugg] = useState<string[]>([]);
+  const [q, setQ] = useState('');
   const minuteur = useRef<ReturnType<typeof setTimeout> | null>(null);
   const taper = (v: string) => {
     onChange(v);
+    setQ(v);
     if (minuteur.current) clearTimeout(minuteur.current);
     if (v.trim().length < 4) {
       setSugg([]);
@@ -80,18 +107,44 @@ function AdresseAuto({ valeur, onChange }: { valeur: string; onChange: (t: strin
     }
     minuteur.current = setTimeout(async () => setSugg(await chercherAdresses(v.trim())), 300);
   };
+  // v255 : dès le numéro ou le nom de rue, les logements de l'agence (gestion, location, transaction)
+  const nosBiens = q.trim().length >= 1 && biens ? biens.filter((b) => correspond(`${b.adresse} ${b.reference} ${b.proprietaire} ${b.locataire}`, q)).slice(0, 8) : [];
+  const fermer = () => {
+    setSugg([]);
+    setQ('');
+  };
   return (
     <View style={{ marginBottom: 12 }}>
       <Text style={f.lib}>Adresse du logement</Text>
-      <TextInput value={valeur} onChangeText={taper} placeholder="Tapez l’adresse puis choisissez-la" placeholderTextColor="#9aa3ae" style={f.champ} autoCorrect={false} />
-      {sugg.length ? (
+      <TextInput value={valeur} onChangeText={taper} placeholder="Numéro, rue, référence ou propriétaire…" placeholderTextColor="#9aa3ae" style={f.champ} autoCorrect={false} />
+      {nosBiens.length || sugg.length ? (
         <View style={{ borderWidth: 1, borderColor: C.lineStrong, borderRadius: 12, marginTop: 4, backgroundColor: '#fff', overflow: 'hidden' }}>
+          {nosBiens.length ? <Text style={{ paddingHorizontal: 12, paddingTop: 8, fontSize: 12, fontWeight: '700', color: C.navy2 }}>Logements de l’agence</Text> : null}
+          {nosBiens.map((b) => (
+            <Pressable
+              key={b.cle}
+              onPress={() => {
+                fermer();
+                if (onBien) onBien(b);
+                else onChange(b.adresse);
+              }}
+              style={{ paddingVertical: 10, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: C.line, flexDirection: 'row', alignItems: 'center', gap: 10 }}
+            >
+              <Ionicons name="home" size={18} color={C.navy} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: C.ink, fontSize: 15, fontWeight: '600' }}>{b.adresse}</Text>
+                <Text style={{ color: '#6b7380', fontSize: 12 }}>{[b.reference, b.proprietaire, b.locataire ? `locataire : ${b.locataire}` : ''].filter(Boolean).join(' · ')}</Text>
+              </View>
+              <Pastille mandat={b.mandat} />
+            </Pressable>
+          ))}
+          {sugg.length && nosBiens.length ? <Text style={{ paddingHorizontal: 12, paddingTop: 8, fontSize: 12, fontWeight: '700', color: C.navy2 }}>Autres adresses</Text> : null}
           {sugg.map((a) => (
             <Pressable
               key={a}
               onPress={() => {
                 onChange(a);
-                setSugg([]);
+                fermer();
               }}
               style={{ paddingVertical: 12, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: C.line }}
             >
@@ -107,6 +160,7 @@ function AdresseAuto({ valeur, onChange }: { valeur: string; onChange: (t: strin
 const NOMS: Record<string, string> = { couloir: 'Entrée / couloir', sejour: 'Salon / séjour / pièce à vivre', cuisine: 'Cuisine', chambre: 'Chambre', sdb: 'Salle de bain', wc: 'Toilettes' };
 const CLES: [string, string][] = [
   ['logement', 'Clés du logement'],
+  ['immeuble', 'Clés de l’immeuble (porte d’entrée, hall)'],
   ['boiteLettres', 'Clés de boîte aux lettres'],
   ['badge', 'Badges / télécommandes'],
   ['cave', 'Clés de cave'],
@@ -130,7 +184,7 @@ const vide = (): Donnees => ({
   locataire: { nom: '', email: '', tel: '', tenantAccountId: null, crmId: null },
   colocationId: '',
   typeBail: 'na',
-  cles: { photos: [], logement: 0, boiteLettres: 0, badge: 0, cave: 0, parking: 0, autre: 0, autreLibelle: '' },
+  cles: { photos: [], logement: 0, immeuble: 0, boiteLettres: 0, badge: 0, cave: 0, parking: 0, autre: 0, autreLibelle: '' },
   pieces: [nouvellePiece('couloir'), nouvellePiece('sejour'), nouvellePiece('cuisine'), nouvellePiece('chambre', 'Chambre 1')],
   observations: '',
 });
@@ -307,26 +361,45 @@ function PadSignature({ titre, nom, onNom, valeur, onChange }: { titre: string; 
 }
 
 // ---------- Choix d'une personne (locataires de l'agence, candidats) ----------
-function ChoixPersonne({ personnes, onChoisir }: { personnes: { locataires: Personne[]; candidats: Personne[] } | null; onChoisir: (p: Personne, sorte: 'locataire' | 'candidat') => void }) {
+// v255 : recherche tolérante (« boti » → BOTTINO), profils gestion / location
+// signalés, et pour une entrée : nom libre (« Utiliser … »).
+function ChoixPersonne({ personnes, entree, onChoisir, onLibre }: { personnes: { locataires: Personne[]; candidats: Personne[] } | null; entree: boolean; onChoisir: (p: Personne, sorte: 'locataire' | 'candidat') => void; onLibre: (nom: string) => void }) {
   const [q, setQ] = useState('');
   if (!personnes) return <Chargement />;
-  const n = (x: string) => x.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-  const filtre = (l: Personne[]) => (q ? l.filter((p) => n(`${p.nom} ${p.email} ${p.adresse || ''}`).includes(n(q))) : l).slice(0, 25);
+  const filtre = (l: Personne[]) => (q.trim() ? l.filter((p) => correspond(`${p.nom} ${p.email} ${p.adresse || ''} ${p.telephone || ''}`, q)) : l).slice(0, 30);
+  // entrée : d'abord les profils en place (gestion / location), les anciens locataires à la fin
+  const locs = filtre(personnes.locataires).sort((a, b) => Number(a.statut === 'ancien') - Number(b.statut === 'ancien'));
+  const cands = filtre(personnes.candidats);
   return (
     <View>
-      <BarreRecherche valeur={q} onChange={setQ} placeholder="Nom, email, adresse…" />
-      <Text style={s.lib}>Locataires de l’agence</Text>
-      {filtre(personnes.locataires).map((p) => (
-        <Pressable key={`l${p.id}`} onPress={() => onChoisir(p, 'locataire')} style={f.ligne}>
+      <BarreRecherche valeur={q} onChange={setQ} placeholder="Nom, email, téléphone, adresse…" />
+      {entree && q.trim() ? (
+        <Pressable onPress={() => onLibre(q.trim())} style={[f.ligne, { borderWidth: 1.5, borderColor: C.brass, borderRadius: 12, marginBottom: 10 }]}>
+          <Ionicons name="create-outline" size={20} color={C.brass} />
+          <View style={{ flex: 1 }}>
+            <Text style={f.ligneTitre}>Utiliser « {q.trim()} »</Text>
+            <Text style={f.ligneSous}>Nouveau locataire, saisi librement (email et téléphone ensuite)</Text>
+          </View>
+        </Pressable>
+      ) : null}
+      <Text style={s.lib}>Locataires de l’agence (gestion / location)</Text>
+      {!locs.length ? <Text style={[s.petit, { marginBottom: 8 }]}>{q.trim() ? 'Aucun locataire trouvé.' : 'Aucun locataire.'}</Text> : null}
+      {locs.map((p) => (
+        <Pressable key={`l${p.id}`} onPress={() => onChoisir(p, 'locataire')} style={[f.ligne, p.statut === 'ancien' && { opacity: 0.6 }]}>
           <Ionicons name="person" size={20} color={C.navy} />
           <View style={{ flex: 1 }}>
-            <Text style={f.ligneTitre}>{p.nom}</Text>
+            <Text style={f.ligneTitre}>
+              {p.nom}
+              {p.statut === 'ancien' ? ' (ancien locataire)' : ''}
+            </Text>
             <Text style={f.ligneSous}>{[p.adresse, p.email].filter(Boolean).join(' · ')}</Text>
           </View>
+          <Pastille mandat={p.mandat === 'location' ? 'location' : 'gestion'} />
         </Pressable>
       ))}
       <Text style={[s.lib, { marginTop: 14 }]}>Locataires en recherche (fichier clients)</Text>
-      {filtre(personnes.candidats).map((p) => (
+      {!cands.length ? <Text style={s.petit}>{q.trim() ? 'Aucun dossier trouvé.' : 'Aucun dossier.'}</Text> : null}
+      {cands.map((p) => (
         <Pressable key={`c${p.id}`} onPress={() => onChoisir(p, 'candidat')} style={f.ligne}>
           <Ionicons name="search" size={20} color={C.brass} />
           <View style={{ flex: 1 }}>
@@ -378,6 +451,7 @@ function Assistant({ depart, onFermer }: { depart: { id: number; donnees: Donnee
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [personnes, setPersonnes] = useState<{ locataires: Personne[]; candidats: Personne[] } | null>(null);
+  const [biens, setBiens] = useState<Bien[]>([]);
   const [etats, setEtats] = useState<string[]>(ETATS_DEFAUT);
   const [choixPersonne, setChoixPersonne] = useState(false);
   const [entrees, setEntrees] = useState<any[] | null>(null);
@@ -387,11 +461,14 @@ function Assistant({ depart, onFermer }: { depart: { id: number; donnees: Donnee
   const [nomAg, setNomAg] = useState(String(user?.name || ''));
   const [lu, setLu] = useState(false);
   const [fini, setFini] = useState<number | null>(null);
+  const [sauve, setSauve] = useState('');
+  const [envoiAuto, setEnvoiAuto] = useState<{ a?: string; erreur?: string } | null>(null);
 
   useEffect(() => {
     extranetGet('/api/edl/personnes')
       .then((r) => {
         setPersonnes({ locataires: r.locataires || [], candidats: r.candidats || [] });
+        setBiens(r.biens || []);
         if (r.catalogue && Array.isArray(r.catalogue.etats)) setEtats(r.catalogue.etats);
       })
       .catch(() => setPersonnes({ locataires: [], candidats: [] }));
@@ -455,13 +532,33 @@ function Assistant({ depart, onFermer }: { depart: { id: number; donnees: Donnee
     }
   };
 
+  // v255 : logement de l'agence choisi : adresse, type, meublé, étage ;
+  // pour une sortie, le locataire en place est proposé
+  const choisirBien = (b: Bien) => {
+    const type = TYPES_LOGEMENT.find(([k]) => k.toLowerCase() === String(b.typeLogement).toLowerCase());
+    maj({
+      logement: {
+        ...d.logement,
+        adresse: b.reference && !b.adresse.includes(b.reference) ? `${b.adresse} (${b.reference})` : b.adresse,
+        typeLogement: type ? type[0] : b.colocation ? 'Chambre' : d.logement.typeLogement,
+        meuble: b.meuble || d.logement.meuble,
+        etage: b.etage || d.logement.etage,
+      },
+    });
+    if (d.type === 'sortie' && b.tenantAccountId && !d.locataire.nom) {
+      const p = (personnes?.locataires || []).find((x) => String(x.id) === b.tenantAccountId);
+      if (p) choisirLocataire(p, 'locataire');
+    }
+  };
+
   const signer = async () => {
     if (!id) return;
     setErr('');
     setBusy(true);
     try {
       await enregistrer(d);
-      await extranetPost(`/api/edl/${id}/signer`, { luApprouve: lu, locataire: { ...sigLoc, nom: nomLoc || d.locataire.nom }, agence: { ...sigAg, nom: nomAg } });
+      const r = await extranetPost<{ edl: any; envoi?: { a?: string; erreur?: string } }>(`/api/edl/${id}/signer`, { luApprouve: lu, typeSignature: 'tablette', locataire: { ...sigLoc, nom: nomLoc || d.locataire.nom }, agence: { ...sigAg, nom: nomAg } });
+      setEnvoiAuto(r.envoi || null);
       setFini(id);
     } catch (e: any) {
       setErr(e.message || 'Signature impossible.');
@@ -476,7 +573,9 @@ function Assistant({ depart, onFermer }: { depart: { id: number; donnees: Donnee
         <Titre sous="Le PDF est créé. S’il est rattaché à un locataire, il est déjà dans ses documents.">État des lieux signé ✓</Titre>
         <Bouton titre="Ouvrir le PDF" onPress={() => ouvrirDocument(`/api/edl/${fini}/pdf`, `etat-des-lieux-${fini}.pdf`).catch((e) => Alert.alert('PDF', e.message))} icone={<Ionicons name="document-text" size={18} color={C.navy} />} />
         <View style={{ height: 14 }} />
-        <EnvoiMail edlId={fini} emailDefaut={d.locataire.email} />
+        {envoiAuto && envoiAuto.a ? <Message type="ok" texte={`✓ Envoyé automatiquement à ${envoiAuto.a} (pôle gestion).`} /> : null}
+        {envoiAuto && envoiAuto.erreur ? <Message type="erreur" texte={`Envoi automatique impossible : ${envoiAuto.erreur}`} /> : null}
+        <EnvoiMail edlId={fini} emailDefaut={(envoiAuto && envoiAuto.a) || d.locataire.email} />
         <View style={{ height: 10 }} />
         <Bouton titre="Retour à la liste" variante="contour" onPress={() => onFermer(true)} />
       </Ecran>
@@ -487,7 +586,15 @@ function Assistant({ depart, onFermer }: { depart: { id: number; donnees: Donnee
     return (
       <Ecran>
         <Titre>Choisir le locataire</Titre>
-        <ChoixPersonne personnes={personnes} onChoisir={choisirLocataire} />
+        <ChoixPersonne
+          personnes={personnes}
+          entree={d.type === 'entree'}
+          onChoisir={choisirLocataire}
+          onLibre={(nom) => {
+            setChoixPersonne(false);
+            maj({ locataire: { nom, email: '', tel: '', tenantAccountId: null, crmId: null } });
+          }}
+        />
         <View style={{ height: 12 }} />
         <Bouton titre="Annuler" variante="contour" onPress={() => setChoixPersonne(false)} />
       </Ecran>
@@ -501,15 +608,46 @@ function Assistant({ depart, onFermer }: { depart: { id: number; donnees: Donnee
           onPress={() =>
             Alert.alert('Quitter ?', id ? 'L’état des lieux reste enregistré en brouillon : vous pourrez le reprendre.' : 'Rien n’est encore enregistré.', [
               { text: 'Continuer la saisie', style: 'cancel' },
-              { text: 'Quitter', onPress: () => onFermer(true) },
+              {
+                text: 'Quitter',
+                onPress: async () => {
+                  // v256 : la saisie en cours est enregistrée avant de quitter
+                  if (id) await enregistrer(d).catch(() => {});
+                  onFermer(true);
+                },
+              },
             ])
           }
           hitSlop={10}
         >
           <Text style={{ color: C.navy2, fontWeight: '700' }}>‹ Liste</Text>
         </Pressable>
-        {id ? <Badge texte={`Brouillon n° ${id}`} /> : null}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {id ? <Badge texte={`Brouillon n° ${id}`} /> : null}
+          {/* v256 : enregistrer l'état des lieux tel qu'il est, à tout moment */}
+          <Pressable
+            disabled={busy}
+            hitSlop={8}
+            onPress={async () => {
+              setErr('');
+              setBusy(true);
+              try {
+                await enregistrer(d);
+                setSauve(`Enregistré à ${new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`);
+              } catch (e: any) {
+                setErr(e.message || 'Enregistrement impossible, vérifiez la connexion.');
+              } finally {
+                setBusy(false);
+              }
+            }}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1.5, borderColor: C.navy, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 }}
+          >
+            <Ionicons name="save-outline" size={16} color={C.navy} />
+            <Text style={{ color: C.navy, fontWeight: '700', fontSize: 13 }}>Enregistrer</Text>
+          </Pressable>
+        </View>
       </View>
+      {sauve ? <Text style={{ color: C.ok, fontSize: 12, textAlign: 'right', marginTop: 4 }}>✓ {sauve}</Text> : null}
       <BarreEtapes etapes={libellesBarre} actuelle={posBarre} />
       {err ? <Message type="erreur" texte={err} /> : null}
 
@@ -555,7 +693,7 @@ function Assistant({ depart, onFermer }: { depart: { id: number; donnees: Donnee
         <View>
           <EnteteEtape surtitre="Étape 2" titre="Informations" italique="générales" />
           <Champ label="Date de l’état des lieux (AAAA-MM-JJ)" valeur={d.date} onChange={(t) => maj({ date: t })} />
-          <AdresseAuto valeur={d.logement.adresse} onChange={(t) => maj({ logement: { ...d.logement, adresse: t } })} />
+          <AdresseAuto valeur={d.logement.adresse} onChange={(t) => maj({ logement: { ...d.logement, adresse: t } })} biens={biens} onBien={choisirBien} />
           <Choix label="Type de logement" options={TYPES_LOGEMENT} valeur={d.logement.typeLogement} onChange={(v) => maj({ logement: { ...d.logement, typeLogement: v } })} />
           <Choix label="Meublé" options={[['vide', 'Non meublé'], ['meuble', 'Meublé']] as [string, string][]} valeur={d.logement.meuble} onChange={(v) => maj({ logement: { ...d.logement, meuble: v } })} />
           <Champ label="Étage" valeur={d.logement.etage} onChange={(t) => maj({ logement: { ...d.logement, etage: t } })} placeholder="Ex. : RDC, 2e, combles" />
@@ -563,7 +701,7 @@ function Assistant({ depart, onFermer }: { depart: { id: number; donnees: Donnee
           <Carte>
             <Text style={s.lib}>Locataire</Text>
             <Text style={s.texte}>{d.locataire.nom || 'Non choisi'}</Text>
-            {d.locataire.tenantAccountId ? <Badge texte="Locataire de l’agence" /> : d.locataire.crmId ? <Badge texte="Locataire en recherche" couleur={C.warn} fond={C.warnBg} /> : null}
+            {d.locataire.tenantAccountId ? <Badge texte="Locataire de l’agence" /> : d.locataire.crmId ? <Badge texte="Locataire en recherche" couleur={C.warn} fond={C.warnBg} /> : d.locataire.nom ? <Badge texte="Saisie libre" couleur={C.navy2} /> : null}
             <View style={{ height: 8 }} />
             <Bouton titre="Choisir dans la liste" variante="contour" onPress={() => setChoixPersonne(true)} />
           </Carte>
@@ -719,7 +857,7 @@ function Assistant({ depart, onFermer }: { depart: { id: number; donnees: Donnee
 
       {cle === 'signature' && (
         <View>
-          <EnteteEtape surtitre="Signature" titre="Lu" italique="et approuvé" texte="Faites relire le récapitulatif au locataire, puis signez chacun dans le cadre." />
+          <EnteteEtape surtitre="Signature" titre="Lu" italique="et approuvé" texte="Faites relire le récapitulatif au locataire. L’agent signe en premier, puis le locataire." />
           <Carte>
             <Text style={s.texte}>
               {sortie ? 'Sortie' : 'Entrée'} du {dateFr(d.date)} — {d.locataire.nom}
@@ -731,8 +869,10 @@ function Assistant({ depart, onFermer }: { depart: { id: number; donnees: Donnee
             <View style={{ height: 8 }} />
             {id ? <Bouton titre="Aperçu du PDF" variante="contour" onPress={() => enregistrer(d).then(() => ouvrirDocument(`/api/edl/${id}/pdf`, `apercu-edl-${id}.pdf`)).catch((e) => Alert.alert('Aperçu', e.message))} /> : null}
           </Carte>
-          <PadSignature titre="Le locataire" nom={nomLoc || d.locataire.nom} onNom={setNomLoc} valeur={sigLoc} onChange={setSigLoc} />
-          <PadSignature titre="Pour l’agence" nom={nomAg} onNom={setNomAg} valeur={sigAg} onChange={setSigAg} />
+          {/* v255 : l'agent immobilier signe d'abord, puis le locataire */}
+          <PadSignature titre="1 · L’agent immobilier (pour l’agence)" nom={nomAg} onNom={setNomAg} valeur={sigAg} onChange={setSigAg} />
+          <PadSignature titre="2 · Le locataire" nom={nomLoc || d.locataire.nom} onNom={setNomLoc} valeur={sigLoc} onChange={setSigLoc} />
+          <Text style={[s.petit, { marginBottom: 10 }]}>Signature manuscrite sur tablette. Le PDF signé est rangé dans le profil du locataire et lui est envoyé par email (pôle gestion).</Text>
           <Pressable onPress={() => setLu((v) => !v)} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 }}>
             <Ionicons name={lu ? 'checkbox' : 'square-outline'} size={26} color={C.navy} />
             <Text style={[s.texte, { flex: 1 }]}>« Lu et approuvé » : les parties reconnaissent l’exactitude du présent état des lieux.</Text>

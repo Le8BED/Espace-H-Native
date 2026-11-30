@@ -48,17 +48,123 @@ export async function ouvrir(chemin: string, nom: string) {
 
 export function EnteteEspace({ titre, sous }: { titre: string; sous?: string }) {
   const { user } = useAuth();
+  const [comptes, setComptes] = useState(false);
+  const [affiche, setAffiche] = useState('');
+  useEffect(() => {
+    extranetGet<{ espaces: Espace[] }>('/api/auth/espaces')
+      .then((d) => setAffiche(((d.espaces || []).find((e) => e.actif) || ({} as Espace)).affiche || ''))
+      .catch(() => {});
+  }, [user?.id]);
+  const nom = affiche || user?.name || '';
+  const societe = affiche && affiche !== user?.name;
   return (
     <View style={st.entete}>
       <View style={{ flex: 1 }}>
-        <Text style={st.bonjour}>Bonjour {user?.name.split(' ')[0]}</Text>
+        <Text style={st.bonjour}>Bonjour {societe ? nom : nom.split(' ')[0]}</Text>
         <Text style={st.enteteTitre}>{titre}</Text>
         {sous ? <Text style={ui.petit}>{sous}</Text> : null}
       </View>
-      <View style={st.avatar}>
-        <Text style={st.avatarTxt}>{initiales(user?.name)}</Text>
-      </View>
+      {/* v255 : touchez l'avatar pour passer à un autre compte (nom propre, SCI…) */}
+      <Pressable onPress={() => setComptes(true)} hitSlop={8} style={{ alignItems: 'center' }}>
+        <View style={st.avatar}>
+          <Text style={st.avatarTxt}>{initiales(user?.name)}</Text>
+        </View>
+        <Text style={{ fontSize: 10, color: C.navy2, marginTop: 3, fontWeight: '700' }}>Comptes ▾</Text>
+      </Pressable>
+      <ChoixComptes visible={comptes} onFermer={() => setComptes(false)} />
     </View>
+  );
+}
+
+// ---------- v255 : mes comptes (nom propre, SCI, domiciliation…) ----------
+type Espace = { id: string; nom: string; affiche?: string; role: string; actif: boolean };
+const ROLES_COMPTE: Record<string, [string, keyof typeof Ionicons.glyphMap]> = {
+  proprietaire: ['Propriétaire', 'home-outline'],
+  locataire: ['Locataire', 'key-outline'],
+  domiciliation: ['Domiciliation', 'business-outline'],
+  salle: ['MAKOMSPACE', 'calendar-outline'],
+};
+
+function ChoixComptes({ visible, onFermer }: { visible: boolean; onFermer: () => void }) {
+  const ins = useSafeAreaInsets();
+  const { changerCompte } = useAuth();
+  const [espaces, setEspaces] = useState<Espace[] | null>(null);
+  const [ajout, setAjout] = useState(false);
+  const [identifiant, setIdentifiant] = useState('');
+  const [mdp, setMdp] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [info, setInfo] = useState('');
+  useEffect(() => {
+    if (!visible) return;
+    setErr('');
+    setInfo('');
+    setAjout(false);
+    extranetGet<{ espaces: Espace[] }>('/api/auth/espaces')
+      .then((d) => setEspaces(d.espaces || []))
+      .catch(() => setEspaces([]));
+  }, [visible]);
+  const appliquer = async (corps: Record<string, unknown>) => {
+    setBusy(true);
+    setErr('');
+    try {
+      const d = await extranetPost<{ token?: string; user: any; profile: any; enAttente?: boolean; message?: string }>('/api/auth/espaces', corps);
+      if (d.enAttente) {
+        // v258 : l'agence valide l'ajout du compte
+        setInfo(d.message || 'Demande envoyée à l’agence.');
+        setAjout(false);
+        setIdentifiant('');
+        setMdp('');
+        return;
+      }
+      onFermer();
+      await changerCompte(d);
+    } catch (e) {
+      setErr((e as Error).message || 'Impossible pour le moment.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onFermer}>
+      <Pressable style={st.voile} onPress={onFermer}>
+        <Pressable style={[st.panneau, { paddingBottom: ins.bottom + 20 }]} onPress={() => {}}>
+          <View style={st.poignee} />
+          <Text style={[ui.lib, { marginBottom: 8 }]}>Mes comptes</Text>
+          {!espaces ? <Chargement /> : null}
+          {(espaces || []).map((e) => {
+            const [role, icone] = ROLES_COMPTE[e.role] || [e.role, 'person-outline'];
+            return (
+              <Pressable key={e.id} disabled={busy || e.actif} onPress={() => appliquer({ vers: e.id })} style={[st.compte, e.actif && { backgroundColor: '#f3efe7' }]}>
+                <Ionicons name={icone} size={22} color={C.navy} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontWeight: '700', color: C.ink, fontSize: 15 }} numberOfLines={1}>
+                    {e.affiche || e.nom}
+                  </Text>
+                  <Text style={ui.petit}>{role}</Text>
+                </View>
+                {e.actif ? <Ionicons name="checkmark-circle" size={22} color={C.ok} /> : <Ionicons name="chevron-forward" size={20} color={C.navy2} />}
+              </Pressable>
+            );
+          })}
+          {!ajout ? (
+            <Pressable onPress={() => setAjout(true)} style={st.compte}>
+              <Ionicons name="add-circle-outline" size={22} color={C.navy} />
+              <Text style={{ fontWeight: '700', color: C.navy, fontSize: 15 }}>Ajouter un compte</Text>
+            </Pressable>
+          ) : (
+            <View style={{ marginTop: 10 }}>
+              <Text style={[ui.petit, { marginBottom: 8 }]}>Votre autre compte (ex. votre SCI) : identifiant et mot de passe. Il s’ajoute à cette liste, sans reconnexion ensuite.</Text>
+              <TextInput value={identifiant} onChangeText={setIdentifiant} placeholder="Identifiant" autoCapitalize="characters" autoCorrect={false} style={st.champCompte} placeholderTextColor="#9aa3ae" />
+              <TextInput value={mdp} onChangeText={setMdp} placeholder="Mot de passe" secureTextEntry style={st.champCompte} placeholderTextColor="#9aa3ae" />
+              <Bouton titre={busy ? 'Connexion…' : 'Ajouter et ouvrir'} variante="marine" desactive={busy || !identifiant || !mdp} onPress={() => appliquer({ action: 'ajouter', identifiant, password: mdp })} />
+            </View>
+          )}
+          {info ? <Message type="ok" texte={`✓ ${info}`} /> : null}
+          {err ? <Message type="erreur" texte={err} /> : null}
+        </Pressable>
+      </Pressable>
+    </Modal>
   );
 }
 
@@ -314,6 +420,8 @@ export function Encadre({ children, couleur = C.navy }: { children: ReactNode; c
 }
 
 const st = StyleSheet.create({
+  compte: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 10, borderRadius: 12, borderBottomWidth: 1, borderBottomColor: C.line },
+  champCompte: { borderWidth: 1, borderColor: C.lineStrong, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15, color: C.ink, backgroundColor: '#fff', marginBottom: 8 },
   entete: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 16, marginTop: 4 },
   bonjour: { color: C.brass, fontWeight: '800', fontSize: 13, letterSpacing: 0.5, textTransform: 'uppercase' },
   enteteTitre: { fontSize: 28, fontWeight: '800', color: C.ink, fontFamily: 'serif' },

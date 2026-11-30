@@ -18,8 +18,9 @@ export default function Espace() {
       </View>
     );
   if (!user) return <Redirect href="/connexion" />;
-  if (user.role === 'locataire') return <Locataire />;
-  if (user.role === 'proprietaire') return <Proprietaire />;
-  if (user.role === 'domiciliation') return <Domiciliation />;
+  // key : changement de compte (v255) -> l'espace se recharge entièrement
+  if (user.role === 'locataire') return <Locataire key={user.id} />;
+  if (user.role === 'proprietaire') return <Proprietaire key={user.id} />;
+  if (user.role === 'domiciliation') return <Domiciliation key={user.id} />;
   return <Equipe />;
 }

@@ -14,6 +14,8 @@ type Etat = {
   connecter: (identifiant: string, motDePasse: string) => Promise<Utilisateur>;
   deconnecter: () => Promise<void>;
   rafraichir: () => Promise<void>;
+  // v255 : passage à un autre compte du client (nom propre / SCI…)
+  changerCompte: (d: { token?: string; user: Utilisateur; profile: any }) => Promise<void>;
 };
 
 const Ctx = createContext<Etat | null>(null);
@@ -56,7 +58,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProfile(null);
   }, []);
 
-  const valeur = useMemo(() => ({ pret, user, profile, connecter, deconnecter, rafraichir }), [pret, user, profile, connecter, deconnecter, rafraichir]);
+  const changerCompte = useCallback(async (d: { token?: string; user: Utilisateur; profile: any }) => {
+    if (d.token) await enregistrerJeton(d.token);
+    setUser(d.user);
+    setProfile(d.profile);
+  }, []);
+
+  const valeur = useMemo(() => ({ pret, user, profile, connecter, deconnecter, rafraichir, changerCompte }), [pret, user, profile, connecter, deconnecter, rafraichir, changerCompte]);
   return <Ctx.Provider value={valeur}>{children}</Ctx.Provider>;
 }
 
