@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Alert, Linking, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Bouton, Carte, Chargement, Ecran, Ligne, Message, Vide, s as ui } from '@/components/ui';
 import { extranetGet, extranetPost, ouvrirDocument } from '@/lib/api';
@@ -69,7 +69,7 @@ export function EnteteEspace({ titre, sous }: { titre: string; sous?: string }) 
         <View style={st.avatar}>
           <Text style={st.avatarTxt}>{initiales(user?.name)}</Text>
         </View>
-        <Text style={{ fontSize: 10, color: C.navy2, marginTop: 3, fontWeight: '700' }}>Comptes ▾</Text>
+        <Text style={{ fontSize: 10, color: C.navy2, marginTop: 3, fontWeight: '700' }}>Mon compte ▾</Text>
       </Pressable>
       <ChoixComptes visible={comptes} onFermer={() => setComptes(false)} />
     </View>
@@ -85,9 +85,73 @@ const ROLES_COMPTE: Record<string, [string, keyof typeof Ionicons.glyphMap]> = {
   salle: ['MAKOMSPACE', 'calendar-outline'],
 };
 
+// v259 : boîte à idées (« il vous manque quelque chose ? ») -> envoyée à l'agence
+export function BoiteIdees({ source = 'application', replie = false }: { source?: string; replie?: boolean }) {
+  const [ouvert, setOuvert] = useState(!replie);
+  const [texte, setTexte] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [ok, setOk] = useState(false);
+  const [err, setErr] = useState('');
+  if (!ouvert)
+    return (
+      <Pressable onPress={() => setOuvert(true)} style={[st.idees, { flexDirection: 'row', alignItems: 'center', gap: 10 }]}>
+        <Text style={{ fontSize: 20 }}>💡</Text>
+        <View style={{ flex: 1 }}>
+          <Text style={{ fontWeight: '700', color: C.navy, fontSize: 15 }}>Une idée ? Il vous manque quelque chose ?</Text>
+          <Text style={ui.petit}>Dites-le-nous : nous améliorons l’application avec vous.</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={20} color={C.navy2} />
+      </Pressable>
+    );
+  if (ok)
+    return (
+      <View style={st.idees}>
+        <Text style={{ color: C.ok, fontWeight: '700' }}>✓ Merci ! Votre idée est transmise à l’agence.</Text>
+        <Pressable onPress={() => setOk(false)} hitSlop={8}>
+          <Text style={{ color: C.navy2, marginTop: 6, fontWeight: '700' }}>Envoyer une autre idée</Text>
+        </Pressable>
+      </View>
+    );
+  return (
+    <View style={st.idees}>
+      <Text style={{ fontWeight: '700', color: C.navy, fontSize: 15 }}>💡 Une idée ? Il vous manque quelque chose ?</Text>
+      <Text style={[ui.petit, { marginVertical: 6 }]}>Dites-nous ce que vous aimeriez trouver dans l’application : nous lisons chaque message.</Text>
+      <TextInput
+        value={texte}
+        onChangeText={setTexte}
+        placeholder="Ex. : voir mes relevés par année, être prévenu quand un loyer est payé…"
+        placeholderTextColor="#9aa3ae"
+        multiline
+        style={[st.champCompte, { minHeight: 80, textAlignVertical: 'top' }]}
+      />
+      {err ? <Message type="erreur" texte={err} /> : null}
+      <Bouton
+        titre={busy ? 'Envoi…' : 'Envoyer à l’agence'}
+        variante="marine"
+        desactive={busy || texte.trim().length < 3}
+        onPress={async () => {
+          setBusy(true);
+          setErr('');
+          try {
+            await extranetPost('/api/suggestions', { message: texte, source });
+            setTexte('');
+            setOk(true);
+          } catch (e) {
+            setErr((e as Error).message || 'Envoi impossible.');
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+    </View>
+  );
+}
+
 function ChoixComptes({ visible, onFermer }: { visible: boolean; onFermer: () => void }) {
   const ins = useSafeAreaInsets();
-  const { changerCompte } = useAuth();
+  const { user, changerCompte, deconnecter } = useAuth();
+  const { basculer } = useFlip();
+  const [idees, setIdees] = useState(false);
   const [espaces, setEspaces] = useState<Espace[] | null>(null);
   const [ajout, setAjout] = useState(false);
   const [identifiant, setIdentifiant] = useState('');
@@ -100,6 +164,7 @@ function ChoixComptes({ visible, onFermer }: { visible: boolean; onFermer: () =>
     setErr('');
     setInfo('');
     setAjout(false);
+    setIdees(false);
     extranetGet<{ espaces: Espace[] }>('/api/auth/espaces')
       .then((d) => setEspaces(d.espaces || []))
       .catch(() => setEspaces([]));
@@ -128,8 +193,9 @@ function ChoixComptes({ visible, onFermer }: { visible: boolean; onFermer: () =>
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onFermer}>
       <Pressable style={st.voile} onPress={onFermer}>
-        <Pressable style={[st.panneau, { paddingBottom: ins.bottom + 20 }]} onPress={() => {}}>
+        <Pressable style={[st.panneau, { paddingBottom: ins.bottom + 20, maxHeight: '88%' }]} onPress={() => {}}>
           <View style={st.poignee} />
+          <ScrollView keyboardShouldPersistTaps="handled">
           <Text style={[ui.lib, { marginBottom: 8 }]}>Mes comptes</Text>
           {!espaces ? <Chargement /> : null}
           {(espaces || []).map((e) => {
@@ -162,6 +228,55 @@ function ChoixComptes({ visible, onFermer }: { visible: boolean; onFermer: () =>
           )}
           {info ? <Message type="ok" texte={`✓ ${info}`} /> : null}
           {err ? <Message type="erreur" texte={err} /> : null}
+
+          {/* v259 : raccourcis utiles */}
+          <Text style={[ui.lib, { marginTop: 16, marginBottom: 4 }]}>L’agence</Text>
+          <Pressable onPress={() => Linking.openURL(`tel:${AGENCE.tel}`)} style={st.compte}>
+            <Ionicons name="call-outline" size={22} color={C.navy} />
+            <Text style={st.action}>Appeler l’agence</Text>
+          </Pressable>
+          <Pressable onPress={() => Linking.openURL(`mailto:${user?.role === 'domiciliation' ? AGENCE.email : AGENCE.emailGestion}`)} style={st.compte}>
+            <Ionicons name="mail-outline" size={22} color={C.navy} />
+            <Text style={st.action}>Écrire à l’agence</Text>
+          </Pressable>
+          <Pressable onPress={() => setIdees((v) => !v)} style={st.compte}>
+            <Ionicons name="bulb-outline" size={22} color={C.navy} />
+            <Text style={st.action}>Proposer une idée pour l’application</Text>
+          </Pressable>
+          {idees ? <BoiteIdees source="menu du compte" /> : null}
+          <Pressable
+            onPress={() => {
+              onFermer();
+              basculer(() => router.replace('/' as any));
+            }}
+            style={st.compte}
+          >
+            <Ionicons name="globe-outline" size={22} color={C.navy} />
+            <Text style={st.action}>Aller sur le site de l’agence</Text>
+          </Pressable>
+          <Pressable
+            onPress={() =>
+              Alert.alert('Se déconnecter', 'Voulez-vous vous déconnecter de votre espace client ?', [
+                { text: 'Annuler', style: 'cancel' },
+                {
+                  text: 'Se déconnecter',
+                  style: 'destructive',
+                  onPress: () => {
+                    onFermer();
+                    basculer(async () => {
+                      await deconnecter();
+                      router.replace('/menu' as any);
+                    });
+                  },
+                },
+              ])
+            }
+            style={[st.compte, { borderBottomWidth: 0 }]}
+          >
+            <Ionicons name="log-out-outline" size={22} color={C.danger || '#b03a2e'} />
+            <Text style={[st.action, { color: C.danger || '#b03a2e' }]}>Se déconnecter</Text>
+          </Pressable>
+          </ScrollView>
         </Pressable>
       </Pressable>
     </Modal>
@@ -247,6 +362,8 @@ export function BarreEspace({ onglets, actif, onChoisir, menu }: { onglets: Ongl
                 <Text style={st.tuileTxt}>Appeler l’agence</Text>
               </Pressable>
             </View>
+            {/* v259 : encadré « une idée ? il vous manque quelque chose ? » */}
+            <BoiteIdees source="menu" replie />
             <Pressable onPress={seDeconnecter} style={st.deco}>
               <Text style={st.decoTxt}>Se déconnecter</Text>
             </Pressable>
@@ -420,6 +537,8 @@ export function Encadre({ children, couleur = C.navy }: { children: ReactNode; c
 }
 
 const st = StyleSheet.create({
+  action: { fontWeight: '700', color: C.navy, fontSize: 15, flex: 1 },
+  idees: { borderWidth: 1.5, borderColor: C.brass, borderRadius: 16, padding: 14, marginTop: 12, backgroundColor: '#fffaf0' },
   compte: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 10, borderRadius: 12, borderBottomWidth: 1, borderBottomColor: C.line },
   champCompte: { borderWidth: 1, borderColor: C.lineStrong, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15, color: C.ink, backgroundColor: '#fff', marginBottom: 8 },
   entete: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 16, marginTop: 4 },
