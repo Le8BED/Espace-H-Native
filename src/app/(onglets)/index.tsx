@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { FlatList, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, UIManager, View } from 'react-native';
+import { FlatList, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, UIManager, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CarteBien, CarteSelection } from '@/components/biens';
 import { Chargement, Message, s as ui } from '@/components/ui';
@@ -35,6 +35,8 @@ function melanger<T>(l: T[]): T[] {
 
 export default function Recherche() {
   const ins = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const colonnes = width >= 1100 ? 3 : width >= 640 ? 2 : 1;
   const { biens, chargement, erreur, recharger } = useBiens();
   const { user } = useAuth();
   const { basculer } = useFlip();
@@ -230,9 +232,13 @@ export default function Recherche() {
         ) : null}
       </View>
       <FlatList
+        // v263 : tablette -> annonces côte à côte (2 ou 3 colonnes), téléphone -> une par ligne
+        key={`col-${colonnes}`}
+        numColumns={colonnes}
+        columnWrapperStyle={colonnes > 1 ? { gap: 16 } : undefined}
         data={filtreActif ? resultats : ordre}
         keyExtractor={(b) => b.ref}
-        renderItem={({ item }) => <CarteBien b={item} />}
+        renderItem={({ item }) => (colonnes > 1 ? <View style={{ flex: 1 / colonnes, maxWidth: `${100 / colonnes}%` as any }}><CarteBien b={item} /></View> : <CarteBien b={item} />)}
         ListHeaderComponent={entete}
         contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 24 }}
         keyboardShouldPersistTaps="handled"
