@@ -923,6 +923,24 @@ export default function EtatsDesLieux() {
     }
   };
 
+  const supprimer = (e: any) =>
+    Alert.alert('Supprimer le brouillon ?', `${e.type === 'sortie' ? 'Sortie' : 'Entrée'} — ${e.locataireNom || 'sans nom'}\n\nSi vous n’êtes pas administrateur, une demande de suppression lui est envoyée.`, [
+      { text: 'Annuler', style: 'cancel' },
+      {
+        text: 'Supprimer',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            const r = await extranetRequete<{ demande?: boolean; message?: string }>('DELETE', `/api/edl/${e.id}`);
+            if (r && r.demande) Alert.alert('Demande envoyée', r.message || 'Demande de suppression envoyée à l’administrateur.');
+            charger();
+          } catch (x: any) {
+            Alert.alert('Suppression', x.message || 'Suppression impossible.');
+          }
+        },
+      },
+    ]);
+
   return (
     <Ecran onRefresh={charger} refreshing={rafraichir}>
       <Titre sous="Entrée ou sortie, pièce par pièce, avec photos et signature sur la tablette.">États des lieux</Titre>
@@ -942,10 +960,18 @@ export default function EtatsDesLieux() {
               </Text>
               {e.statut === 'signe' ? <Badge texte="Signé · PDF" couleur={C.ok} fond={C.okBg} /> : <Badge texte="Brouillon · reprendre" couleur={C.warn} fond={C.warnBg} />}
             </View>
-            <Text style={s.petit}>
-              {dateFr(e.date)} · {e.adresse || 'adresse à compléter'}
-              {e.tenantAccountId ? ' · rattaché au locataire' : ''}
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text style={[s.petit, { flex: 1 }]}>
+                {dateFr(e.date)} · {e.adresse || 'adresse à compléter'}
+                {e.tenantAccountId ? ' · rattaché au locataire' : ''}
+              </Text>
+              {/* v262 : supprimer un brouillon (administrateur) ou le demander (équipe) */}
+              {e.statut !== 'signe' ? (
+                <Pressable onPress={() => supprimer(e)} hitSlop={10} style={{ padding: 6 }}>
+                  <Ionicons name="trash-outline" size={20} color={C.danger} />
+                </Pressable>
+              ) : null}
+            </View>
           </Carte>
         ))
       )}
