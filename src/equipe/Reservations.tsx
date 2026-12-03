@@ -100,10 +100,12 @@ export function DomiciliationAdmin() {
   const [vue, setVue] = useState<'courrier' | 'demandes'>('courrier');
   const courriers = useDonnees<{ courriers: Courrier[]; clients: { id: string; name: string }[] }>('/api/domiciliation/courrier');
   const leads = useDonnees<{ leads: Lead[] }>(vue === 'demandes' ? '/api/domiciliation' : null);
-  const [depot, setDepot] = useState<{ accountId: string; expediteur: string; objet: string; recommande: boolean; date: string; fichier: FichierJoint | null } | null>(null);
+  const [depot, setDepot] = useState<{ accountId: string; expediteur: string; objet: string; recommande: boolean; date: string; fichier: FichierJoint | null; prevenir?: boolean } | null>(null);
   const [q, setQ] = useState('');
   const { busy, lancer } = useAction();
   const clients = courriers.data?.clients || [];
+  // v269 : ce qui manque pour déposer (au lieu d'un bouton grisé sans explication)
+  const manqueDepot = depot ? [!depot.accountId ? 'touchez le client' : '', !depot.expediteur.trim() ? 'expéditeur' : '', !depot.fichier ? 'scan ou PDF' : ''].filter(Boolean) : [];
   const scanner = async (photo: boolean) => {
     try {
       const f = photo ? await prendrePhoto() : await choisirDocument();
@@ -121,7 +123,7 @@ export function DomiciliationAdmin() {
         courriers.charger();
         leads.charger();
       }}
-      action={vue === 'courrier' ? <Bouton titre="Déposer un courrier (scan)" variante="marine" onPress={() => setDepot({ accountId: '', expediteur: '', objet: '', recommande: false, date: aujourdhui(), fichier: null })} style={{ marginBottom: 12 }} /> : undefined}
+      action={vue === 'courrier' ? <Bouton titre="Déposer un courrier (scan)" variante="marine" onPress={() => setDepot({ accountId: clients.length === 1 ? String(clients[0].id) : '', expediteur: '', objet: '', recommande: false, date: aujourdhui(), fichier: null, prevenir: true })} style={{ marginBottom: 12 }} /> : undefined}
     >
       <Onglets
         options={[
@@ -183,13 +185,13 @@ export function DomiciliationAdmin() {
         onFermer={() => setDepot(null)}
         pied={
           <Bouton
-            titre={busy ? 'Envoi…' : 'Déposer dans l’espace du client'}
-            desactive={busy || !depot?.accountId || !depot?.expediteur || !depot?.fichier}
+            titre={busy ? 'Envoi…' : manqueDepot.length ? `À compléter : ${manqueDepot.join(', ')}` : 'Déposer dans l’espace du client'}
+            desactive={busy || manqueDepot.length > 0}
             onPress={() =>
               depot?.fichier &&
               lancer(async () => {
                 const fic = depot.fichier!;
-                await extranetPost('/api/domiciliation/courrier', {
+                const r = await extranetPost<{ id?: number }>('/api/domiciliation/courrier', {
                   action: 'deposer',
                   accountId: depot.accountId,
                   dateReception: depot.date,
@@ -198,9 +200,11 @@ export function DomiciliationAdmin() {
                   recommande: depot.recommande,
                   fichier: { filename: fic.filename, contentType: fic.contentType, data: fic.data },
                 });
+                // v269 : le client est prévenu par email (puis rappel chaque semaine tant qu'il ne l'a pas ouvert)
+                if (depot.prevenir !== false && r && r.id) await extranetPost('/api/domiciliation/courrier', { action: 'notifier', ids: [r.id] }).catch(() => null);
                 setDepot(null);
                 courriers.charger();
-              }, 'Courrier déposé. Pensez à notifier le client depuis l’ordinateur si besoin.')
+              }, depot.prevenir !== false ? 'Courrier déposé, client prévenu par email.' : 'Courrier déposé.')
             }
             style={{ flex: 1 }}
           />
@@ -213,6 +217,7 @@ export function DomiciliationAdmin() {
             <Champ label="Objet (facultatif)" valeur={depot.objet} onChange={(t) => setDepot({ ...depot, objet: t })} />
             <Champ label="Reçu le (AAAA-MM-JJ)" valeur={depot.date} onChange={(t) => setDepot({ ...depot, date: t })} clavier="numbers-and-punctuation" />
             <Choix label="Recommandé ?" options={[['non', 'Non'], ['oui', 'Oui']]} valeur={depot.recommande ? 'oui' : 'non'} onChange={(v) => setDepot({ ...depot, recommande: v === 'oui' })} />
+            <Choix label="Prévenir le client par email ?" options={[['oui', 'Oui (+ rappel chaque semaine)'], ['non', 'Non']]} valeur={depot.prevenir === false ? 'non' : 'oui'} onChange={(v) => setDepot({ ...depot, prevenir: v === 'oui' })} />
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <Bouton titre="Scanner (photo)" variante="marine" onPress={() => scanner(true)} style={{ flex: 1 }} />
               <Bouton titre="Fichier PDF" variante="contour" onPress={() => scanner(false)} style={{ flex: 1 }} />
